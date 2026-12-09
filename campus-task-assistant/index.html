@@ -1,0 +1,29 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>校园事务助手</title>
+<style>body{font:16px system-ui;background:#f3f6f9;color:#172737;max-width:960px;margin:auto;padding:24px}button,input,select{font:inherit;padding:10px;margin:4px;border:1px solid #b9c5d1;border-radius:8px}button{cursor:pointer;background:#e7f0ff}article{background:white;padding:20px;margin:16px 0;border-radius:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#526274}header{margin-bottom:24px}</style>
+<header><h1>校园事务助手</h1><p>汇总 QQ、学习通和雨课堂事项</p><button id="load">刷新待办</button><p id="error" role="alert"></p><details open><summary>平台登录与同步</summary>
+<p><a href="http://127.0.0.1:5099/" target="_blank" rel="noreferrer">打开 SnowLuma 管理 QQ 登录</a></p>
+<button data-job="login/xxt">学习通扫码</button><button data-job="login/ykt">长江雨课堂扫码</button>
+<button data-job="sync/xxt">同步全部学习通课程</button><button data-job="sync/ykt">同步全部雨课堂课程</button>
+<p id="job" role="status"></p></details></header>
+<select id="view"><option value="open">全部未完成</option><option value="today">今天</option><option value="week">未来七天</option><option value="review">待确认</option><option value="done">已完成</option><option value="all">全部</option></select><input id="filter" placeholder="筛选课程或平台"><details><summary>手工录入或关联通知</summary><form id="notice">
+<label>平台 <select name="platform"><option>QQ</option><option>学习通</option><option>雨课堂</option><option>模拟</option></select></label>
+<label>课程或群 <input name="course" required></label><label>发布时间（北京）<input type="datetime-local" name="published" required></label>
+<label>平台原始编号 <input name="native_id"></label><p><label>原通知 <textarea name="evidence" required></textarea></label></p>
+<label>适用对象 <input name="audience"></label><select name="applies"><option value="unknown">适用性待确认</option><option value="yes">已确认适用于本人</option><option value="no">其他对象专属</option><option value="chat">闲聊，无需行动</option></select>
+<p><label>需要做什么（每行一项） <textarea name="actions" required></textarea></label></p>
+<label>提交入口 <input name="submission"></label><label>时间原文 <input name="due_raw"></label><label>已核实截止时间（北京）<input name="due" type="datetime-local"></label>
+<select name="relation"><option value="new">新增事项</option><option value="support">关联已有事项</option><option value="change">明确改期</option><option value="conflict">来源冲突</option></select><label>关联的事项编号 <input name="target" type="number" min="1"></label>
+<button>保存到待办</button></form></details><main id="tasks"></main><h2>来源同步状态</h2><pre id="sources">尚未连接</pre>
+<script>
+let rows=[];
+const el=id=>document.getElementById(id);
+async function call(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
+async function refresh(){try{rows=await call('/api/tasks');const sync=await call('/api/sources');el('sources').textContent=sync.length?sync.map(s=>s.source+' · 上次成功 '+(s.success||'无')+' · '+(s.error||'读取成功')).join('\n'):'课程平台暂无同步记录';el('error').textContent='';render()}catch(e){el('error').textContent=e.message}}
+function node(tag,text){const n=document.createElement(tag);n.textContent=text;return n}
+function render(){el('tasks').replaceChildren();const view=el('view').value,filter=el('filter').value.toLowerCase();const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date());const start=Date.parse(day+'T00:00:00+08:00');for(const t of rows){if(!(t.course+' '+t.platform).toLowerCase().includes(filter))continue;const open=!['done','ignored'].includes(t.status);const due=Date.parse(t.due);if(view==='open'&&!open||view==='review'&&t.status!=='review'||view==='done'&&t.status!=='done'||['today','week'].includes(view)&&(!open||!(due>=start&&due<start+(view==='today'?1:7)*86400000)))continue;const a=node('article','');a.append(node('h2',((t.simulated||t.platform==='mock')?'[模拟数据] ':'')+t.title),node('small',t.course+' · '+t.platform+' · #'+t.id),node('p','状态：'+t.status+' / 截止：'+(t.due||'待确认')),node('p',[t.audience,t.requirements,t.submission,t.due_raw,t.conflict].filter(Boolean).join(' · ')),node('pre',t.evidence));for(const [label,status]of [['完成','done'],['忽略','ignored'],['恢复待处理','pending']]){const b=node('button',label);b.onclick=()=>edit(t.id,{status});a.append(b)}const date=node('button','修改截止时间');date.onclick=()=>{const due=prompt('填写带时区的时间，如 2026-11-05T18:00:00+08:00；留空清除',t.due||'');if(due!==null){if(t.status==='review'&&due){const note=prompt('核对依据');if(note)call('/api/confirm',{id:t.id,changes:{due,review_note:note}}).then(refresh).catch(e=>el('error').textContent=e.message)}else edit(t.id,{due:due||null})}};a.append(date);const details=node('details','');details.append(node('summary','原始同步值与修改依据'));details.ontoggle=async()=>{if(details.open&&details.childNodes.length===1){try{details.append(node('pre',JSON.stringify({source:t.source_values,history:await call('/api/history/'+t.id)},null,2)))}catch(e){el('error').textContent=e.message}}};a.append(details);el('tasks').append(a)}if(!el('tasks').children.length)el('tasks').append(node('p','当前没有符合条件的任务。'))}
+async function edit(id,changes){try{await call('/api/edit',{id,changes});await refresh()}catch(e){el('error').textContent=e.message}}
+el('notice').onsubmit=async e=>{e.preventDefault();try{await call('/api/notices',Object.fromEntries(new FormData(e.target)));e.target.reset();await refresh()}catch(err){el('error').textContent=err.message}};
+document.querySelectorAll('[data-job]').forEach(b=>b.onclick=async()=>{const [job,platform]=b.dataset.job.split('/');try{el('job').textContent=(await call('/api/'+job,{platform})).message}catch(e){el('job').textContent=e.message}});
+el('load').onclick=refresh;el('view').onchange=render;el('filter').oninput=render;
+refresh();
+</script></html>

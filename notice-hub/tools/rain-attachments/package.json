@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "pdfjs-dist": "6.5.438",
+    "word-extractor": "1.0.4"
+  }
+}
